@@ -145,12 +145,12 @@ def test_the_first_variant_is_the_strategy_as_set_and_its_figures_are_those_of_a
     orders = [f for f in engine.fills if f['kind'] == 'order']
     assert got['days'] == len(records) and got['trades'] == len(orders) > 0
     assert got['carries'] == (len(engine.fills) - len(orders)) / 2 > 0, 'a carry is two trades, counted once'
-    assert got['sharpe'] == round(compute_sharpe_ratio(records['equity'], config.risk_free_rate), 4)
+    assert got['sharpe'] == compute_sharpe_ratio(records['equity'], config.risk_free_rate)
     assert got['return'] == round(records['equity'].iloc[-1] / 2_000_000 - 1, 6)
     assert got['max_drawdown'] == round(compute_max_drawdown(records['equity']), 6)
     index = m.index_prices[(m.index_prices.index >= first) & (m.index_prices.index <= last)]
     assert got['index_future'] == round(index.iloc[-1] / index.iloc[0] - 1, 6)
-    assert got['index_future_sharpe'] == round(compute_sharpe_ratio(index, config.risk_free_rate), 4)
+    assert got['index_future_sharpe'] == compute_sharpe_ratio(index, config.risk_free_rate)
     assert got['fees'] == round(records['fees'].iloc[-1], 2)
     assert got['contract_value_to_equity'] == round((records['notional'] / records['equity']).mean(), 4)
 
@@ -381,6 +381,22 @@ def test_a_figure_in_a_table_is_its_row_rounded_once():
     assert [pct(got['max']), pct(got['min']), pct(got['median'])] == ['+34.6%', '-19.0%', '+3.3%']
 
 
+def test_sharpe_ratios_are_rounded_only_for_display(monkeypatch):
+    from taifex_backtest.report import two
+
+    # These are on opposite sides of rounding boundaries. Even an eight-place intermediate can cross one.
+    values = {'equity': 1.2349999999, 'index': -1.005001}
+    monkeypatch.setattr(study, 'compute_sharpe_ratio', lambda series, rate: values[series.name])
+    records = pd.DataFrame({'equity': [100, 110], 'index': [100, 95], 'fees': 0, 'notional': 100})
+    row = study.measure(records, [], StrategyConfig())
+    assert row['sharpe'] == values['equity'] and row['index_future_sharpe'] == values['index']
+    assert two(row['index_future_sharpe']) == '-1.01'
+    ratios = pd.Series([row['sharpe'], 1.235])
+    summary = study.spread(ratios)
+    assert summary == three(ratios)
+    assert [two(summary[k]) for k in ('min', 'median', 'max')] == ['1.23', '1.23', '1.24']
+
+
 def test_a_zero_in_a_table_carries_no_sign(written):
     """A Sharpe ratio of -0.0004 is 0.00 to two places; printed as "-0.00" it reads as a slip."""
     import copy
@@ -549,6 +565,43 @@ def test_a_quick_run_prints_the_first_table_and_writes_nothing(tmp_path, capsys)
     assert [line.split('|')[1].strip() for line in printed[3:]] == [label for _, _, label, _ in study.PERIODS]
     assert not out.exists()
 
+    # The invented exchange trades on both 1 and 2 January. Only the first day allows a two-day run.
+    study.main(['--folder', str(folder), '--out', str(out), '--quick', '--until', '2026-01-02'])
+    printed = capsys.readouterr().out.strip().splitlines()
+    assert 'highest of up to 10 first days |' in printed[1]
+    short = next(line for line in printed if line.startswith('| 2026 to 25 Jun |'))
+    assert short.split('|')[2].strip() == '2' and ' of 1 |' in short
+    assert not out.exists()
+
+
+def test_a_cutoff_limits_fixed_periods_and_counts_only_starts_with_a_second_day(written, caplog):
+    m, _, _, _, starts, config, _ = written
+    days = m.index_prices.index
+    cutoff = day(days, -300)
+    periods = [
+        (day(days, -340), day(days, -329), 'complete', ''),
+        (day(days, -301), day(days, -40), 'short', ''),
+        (day(days, -299), day(days, -1), 'future', ''),
+    ]
+    summary = study.run(m, None, periods=periods, train_starts=starts[:1], seed_sets=SEEDS, config=config,
+                        runs=('study',), how_many_first_days=3, until=cutoff)
+    assert 'No data in backtest period' not in caplog.text
+    assert list(summary['periods']) == ['complete', 'short']
+    assert summary['curves']['period'] == 'complete'
+    short = summary['periods']['short']
+    assert short['last_day'] == cutoff
+    assert short['runs']['study']['first_variant']['days'] == 2
+    assert short['runs']['study']['contest_settings']['runs'] == 1
+    assert short['runs']['study']['runs'] == 2
+    contest, all_runs, *_ = study.tables(summary).split('\n\n')
+    assert 'highest of up to 3 first days |' in contest
+    assert 'highest of up to 6 runs |' in all_runs and 'among the 6' not in all_runs
+
+    # A report containing only the short period must use its actual count throughout.
+    table = study.tables(dict(summary, periods={'short': short}, curves={}))
+    assert 'highest of 1 first day |' in table and 'highest of 2 runs |' in table
+    assert '| The day the run begins | 1 |' in table
+
 
 def test_the_data_can_be_ended_on_a_day_and_the_run_is_then_the_run_of_files_that_end_there(written):
     """After more has been downloaded, a study can be made again as it was: `until` names its last day."""
@@ -630,16 +683,39 @@ def test_data_that_end_before_the_first_prediction_stop_the_study_with_a_sentenc
     assert isinstance(stopped.value, ValueError) and not (tmp_path / 'nothing').exists()
 
 
-def test_the_command_says_that_sentence_and_no_more(written, tmp_path, capsys):
+@pytest.mark.parametrize('text', ['invalid', '2023-02-29', '2024-13-01', '2024-2-1', '20240229', '2024-W09-4', 'NaT'])
+def test_bad_until_dates_stop_at_argument_parsing(text, tmp_path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        study.main(['--folder', str(tmp_path / 'absent'), '--out', str(tmp_path / 'results'), '--until', text])
+    printed = capsys.readouterr()
+    assert stopped.value.code == 2 and printed.out == ''
+    assert '--until' in printed.err and 'YYYY-MM-DD' in printed.err and 'Traceback' not in printed.err
+    assert not (tmp_path / 'results').exists()
+
+
+@pytest.mark.parametrize('start, anniversary', [('2020-12-02', '2023-12-02'), ('2020-12-03', '2023-12-03')])
+def test_weekend_message_distinguishes_the_anniversary_from_the_friday(written, start, anniversary):
+    m, _, _, _, _, config, _ = written
+    with pytest.raises(study.DataEndTooEarly) as stopped:
+        study.run(m, None, train_starts=[start], seed_sets=SEEDS[:1], config=config, until='2023-11-30')
+    assert f'no earlier than 2023-12-01 (the Friday before {anniversary}' in str(stopped.value)
+    assert f'3 years after its first day with inputs on {start}' in str(stopped.value)
+
+
+def test_the_command_says_that_sentence_and_no_more(written, tmp_path, capsys, caplog):
     m, out, summary, periods, starts, config, folder = written
     days = m.index_prices.index
     # the command runs the strategy as set: five years before the first window, training from January 2015
     for options in (['--workers', '1'], ['--quick']):
+        caplog.clear()
+        with pytest.raises(SystemExit, match='has no day with inputs'):
+            study.main(['--folder', str(folder), '--out', str(tmp_path / 'results'), '--until', day(days, 0)] + options)
+        assert not caplog.records and capsys.readouterr() == ('', '')
         with pytest.raises(SystemExit) as stopped:
             study.main(['--folder', str(folder), '--out', str(tmp_path / 'results'), '--until', days[1200].strftime('%Y-%m-%d')] + options)
         said = str(stopped.value)
         assert said.startswith("The study needs data up to the first variant's first prediction, which comes no earlier than ") and \
-            said.endswith(f'the data given end on {days[1200]:%Y-%m-%d}.') and '(5 years after ' in said and '\n' not in said
+            said.endswith(f'the data given end on {days[1200]:%Y-%m-%d}.') and '5 years after ' in said and '\n' not in said
         assert stopped.value.code == said, 'the sentence is what the command leaves with: it goes to the error stream, and the exit status is 1'
     with pytest.raises(SystemExit, match='The study needs a day to run on, and the data are to end on 2001-02-03, before the first day in the files'):
         study.main(['--folder', str(folder), '--out', str(tmp_path / 'results'), '--until', '2001-02-03'])

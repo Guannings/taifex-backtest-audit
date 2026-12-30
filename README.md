@@ -74,7 +74,9 @@ copies (the last column of the table under [All 600 runs](#all-600-runs)).
 - Each row is 10 runs: the contest's training start and seeds, begun on each of the period's first 10
   trading days. **Trading days** and the index future's two figures are those of a run begun on the first of them.
 - **Sharpe** is the mean daily return above a yearly rate of 1.5%, over the standard deviation of daily returns,
-  times the square root of 252. **Return** is on NT$2,000,000 of starting capital; every period starts afresh.
+  times the square root of 252. The rows in `results/variants.csv` keep both Sharpe ratios at full precision.
+  The tables round them to two decimal places.
+- **Return** uses NT$2,000,000 of starting capital for each period.
   **Deepest drawdown** is the largest fall from a high in any of the 10 runs.
 - **Index future, held and rolled** is the large index future (TX), nearest month, carried from month to month with
   no cost counted for the carrying: what simply holding the market would have made over the same days.
@@ -403,7 +405,7 @@ file was fetched before the month was over.
 
 ```
 pip install -r requirements.txt
-python -m pytest                          # the tests: invented prices, nothing fetched, about five minutes
+python -m pytest                          # the tests use invented prices and fetch nothing
 
 python -m taifex_backtest.data.daily TX MTX TGF XIF put_call usdtwd --from 2013-01 --to 2026-12 --folder data_cache
 python -m taifex_backtest.study --quick   # the contest's own settings: under half a minute, prints the first table
@@ -411,12 +413,20 @@ python -m taifex_backtest.study           # everything: about a quarter of an ho
 python -m taifex_backtest.study --tables  # the tables and the chart again from what is in results/: runs nothing
 ```
 
+The 190 tests took about seven minutes on a Mac with Python 3.13. The first public version took about
+four minutes locally and 11 to 12 minutes per job on GitHub Actions (Python 3.11 and 3.13).
+
 `--until 2026-12-29` ends the data on the day these results end on, so that they can be made again after
 later months have been downloaded. The study sets variants of the model side by side from the model's first
 prediction on (3 January 2020), so it needs data that reach that day. With an earlier `--until` it stops once
 the files are read, before any run is made and before anything is written, and says what it needs; `--quick`
-stops the same way, though it runs one variant only. `--until` takes a day written as YYYY-MM-DD. `--workers 1`
-runs everything in one process; the figures are the same.
+stops the same way, though it runs one variant only.
+
+`--until` takes a calendar date written as YYYY-MM-DD. Every period ends by the last trading day available
+on or before that date. A run needs at least two trading days, so a short period may have fewer than ten
+starting days. The count in each row shows how many runs contributed.
+
+`--workers 1` runs everything in one process and gives the same figures.
 
 Python 3.11 or later. On one machine a second run gives the same figures, and files downloaded later give the same
 run for every day the earlier files covered. On another machine, or with other versions of the libraries, the model

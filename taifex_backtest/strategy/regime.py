@@ -149,7 +149,8 @@ class TAIEXRegimeClassifier:
         step_months = step_months or self.config.walk_forward_step_months
 
         if features.empty or returns.empty:
-            logger.warning("Empty data — returning neutral probabilities")
+            # A study cutoff can legitimately precede the first input. The caller explains that case.
+            logger.info("Empty data — returning neutral probabilities")
             return pd.Series(0.5, index=features.index)
 
         self.feature_names = features.columns.tolist()

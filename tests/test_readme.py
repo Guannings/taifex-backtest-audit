@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / 'README.md').read_text()
 RESULTS = ROOT / 'results'
 SUMMARY = json.loads((RESULTS / 'summary.json').read_text())
-VARIANTS = pd.read_csv(RESULTS / 'variants.csv')
+VARIANTS = pd.read_csv(RESULTS / 'variants.csv', float_precision='round_trip')
 TEXT = ' '.join(README.split())       # the README with its line breaks taken out, for sentences that wrap
 LONG = '2020 to the end'
 
@@ -79,7 +79,8 @@ def test_the_summary_is_what_the_rows_add_up_to():
             assert got['runs_ahead_of_the_index_future'] == (mine['return'] > mine['index_future']).sum()
             contest = mine[(mine['train_start'] == study.TRAIN_STARTS[0]) & (mine['seeds'] == '42 123 7')]
             first = contest[contest['start'] == 0].iloc[0]
-            assert got['first_variant']['sharpe'] == first['sharpe'] and got['first_variant']['return'] == first['return']
+            for column in ('sharpe', 'index_future_sharpe', 'return'):
+                assert got['first_variant'][column] == first[column]
             assert got['contest_settings']['sharpe'] == pytest.approx(three(contest['sharpe']), abs=1e-9) and got['contest_settings']['runs'] == 10
             assert got['contest_settings']['return'] == pytest.approx(three(contest['return']), abs=1e-9)
             assert got['contest_settings']['runs_with_a_gain'] == (contest['return'] > 0).sum()

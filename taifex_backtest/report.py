@@ -6,7 +6,7 @@ fingerprint of the code that is stored beside the results: a change of wording h
 """
 import logging
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Iterable
 
 import pandas as pd
 
@@ -40,18 +40,31 @@ def pct(value: float) -> str:
 BY_FIRST_DAY = ('2020', '2020 to the end')
 
 
+def _count_label(counts: Iterable[int], unit: str) -> str:
+    """A cutoff can leave some periods with fewer starts than others."""
+    distinct = set(counts)
+    most = max(distinct, default=0)
+    prefix = 'up to ' if len(distinct) > 1 else ''
+    return f"{prefix}{most} {unit}{'' if most == 1 else 's'}"
+
+
 def tables(summary: dict) -> str:
     """The README's tables, written from the summary so that the two cannot drift apart."""
     share = lambda v: f'{v:.1%}'
     three = lambda s, f: f"{f(s['min'])} / {f(s['median'])} / {f(s['max'])}"
     variants = summary['variants']['count']
-    days = summary['variants'].get('first_days', 1)
     periods = {label: p for label, p in summary['periods'].items() if 'study' in p['runs']}
-    every = max((p['runs']['study']['runs'] for p in periods.values()), default=0)
+    studies = [p['runs']['study'] for p in periods.values()]
+    days = _count_label((s['contest_settings']['runs'] for s in studies), 'first day')
+    counts = {s['runs'] for s in studies}
+    every = _count_label(counts, 'run')
+    different = "Distinct runs"
+    if len(counts) == 1 and max(counts) > 1:
+        different = f"Runs among the {max(counts)} that differ from one another"
 
     lines = [
         '<!-- contest settings -->',
-        f"| Period | Trading days | Sharpe: lowest / middle / highest of {days} first days | Return: lowest / middle / highest | Deepest drawdown | With a gain | Index future, held and rolled: return | Its Sharpe |",
+        f"| Period | Trading days | Sharpe: lowest / middle / highest of {days} | Return: lowest / middle / highest | Deepest drawdown | With a gain | Index future, held and rolled: return | Its Sharpe |",
         '|---|---:|---:|---:|---:|---:|---:|---:|',
     ]
     for label, p in periods.items():
@@ -62,7 +75,7 @@ def tables(summary: dict) -> str:
     lines += [
         '',
         '<!-- all runs -->',
-        f'| Period | Sharpe: lowest / middle / highest of {every} runs | Return: lowest / middle / highest | With a gain | Ahead of the index future | Runs among the {every} that differ from one another |',
+        f'| Period | Sharpe: lowest / middle / highest of {every} | Return: lowest / middle / highest | With a gain | Ahead of the index future | {different} |',
         '|---|---:|---:|---:|---:|---:|',
     ]
     for label, p in periods.items():
@@ -94,7 +107,7 @@ def tables(summary: dict) -> str:
             '|---|---:|---:|',
             f"| The seeds of the model | {seeds} | {both(s['sharpe_over_the_seeds_alone'])} |",
             f"| The month the training data starts in | {starts} | {both(s['sharpe_over_the_starts_alone'])} |",
-            f"| The day the run begins | {days} | {both(s['sharpe_over_the_first_days_alone'])} |",
+            f"| The day the run begins | {s['contest_settings']['runs']} | {both(s['sharpe_over_the_first_days_alone'])} |",
         ]
 
     others = [name for name in summary['runs'] if name in PUT_BACK]
