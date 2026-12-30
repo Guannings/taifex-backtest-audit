@@ -1,10 +1,8 @@
 # A TAIFEX futures backtest, checked on the exchange's own prices
 
-In June 2026 this was a strategy for a paper-trading contest on the Taiwan Futures Exchange (TAIFEX): each day a
-model reads the state of the market, and each state has its set of futures positions. A note in its code records a
-lowest Sharpe ratio of 1.16 across the periods its backtest was tried on.
-
-This repository is what came of checking that backtest. Three things were done:
+This repository is the check of a backtest. The strategy trades futures of the Taiwan Futures Exchange (TAIFEX):
+each day a model reads the state of the market, and each state has its set of futures positions. Three things were
+done:
 
 1. Each path that was found by which the backtest used information from days that had not happened yet is closed,
    and a test holds each one shut.
@@ -16,8 +14,8 @@ This repository is what came of checking that backtest. Three things were done:
 **What came out.** From January 2020 to December 2026 the strategy's Sharpe ratio lies between −0.39 and
 0.77 across the 600 runs, with 0.13 in the middle, and it ends with a gain in
 466 of them. The index future, simply held over the same days, has a Sharpe ratio of 0.91,
-and none of the 600 runs ends ahead of it. The contest's own training start and seeds, begun on each of 10 neighbouring
-days, give between −0.26 and 0.15. The model is right about its own labels on 47.8% to
+and none of the 600 runs ends ahead of it. The training start and seeds the strategy was first written with, begun on each of
+10 neighbouring days, give between −0.26 and 0.15. The model is right about its own labels on 47.8% to
 51.5% of days, where always giving the commoner answer would be right on 51.3%.
 
 The day a run begins matters as much as the other two things. The rules write new positions every 10 to
@@ -35,6 +33,12 @@ backtest whose every day of equity can be rebuilt from its list of trades.
   <source media="(prefers-color-scheme: dark)" srcset="results/equity-dark.png">
   <img alt="What NT$1 became between January 2020 and December 2026: a grey band for the 600 runs, which end between 0.34 and 2.28, with the middle half of them darker and, as a thin line, their middle day by day, which is no one run and ends at 1.15; the contest's own variant begun on the first day, which ends at 0.56; and the index future held and rolled, which ends at 3.94." src="results/equity.png" width="880">
 </picture>
+
+## Where the strategy came from
+
+In June 2026 this was a strategy for a paper-trading contest on the exchange. A note in its code records a lowest
+Sharpe ratio of 1.16 across the periods its backtest was tried on. Below, "the contest's own settings" are the
+training start and seeds it was written with, and "the contest version" is its code as it was then.
 
 ## Results
 

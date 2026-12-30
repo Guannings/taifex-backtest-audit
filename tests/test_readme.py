@@ -191,8 +191,11 @@ def test_the_opening_paragraphs_give_the_studys_figures():
     assert f"has a Sharpe ratio of {num(first['index_future_sharpe'])}, and " in TEXT
     ahead = whole['runs_ahead_of_the_index_future']
     assert ('none of the 600 runs ends ahead of it' if ahead == 0 else f'{ahead} of the 600 runs end ahead of it') in TEXT
-    assert (f"The contest's own training start and seeds, begun on each of 10 neighbouring days, give between {num(contest['sharpe']['min'])} and "
-            f"{num(contest['sharpe']['max'])}.") in TEXT
+    assert (f"The training start and seeds the strategy was first written with, begun on each of 10 neighbouring days, give between "
+            f"{num(contest['sharpe']['min'])} and {num(contest['sharpe']['max'])}.") in TEXT
+    opening, origin, results = TEXT.index('This repository is the check of a backtest.'), TEXT.index('## Where the strategy came from'), TEXT.index('## Results')
+    assert opening < origin < results and 'contest' not in TEXT[:TEXT.index('**What came out.**')], \
+        'the README opens with what the repository is; where the strategy came from is told after the opening and before the results that name it'
     assert (f"on {model['accuracy']['min']:.1%} to {model['accuracy']['max']:.1%} of days, where always giving the commoner answer "
             f"would be right on {model['commoner_answer']['median']:.1%}.") in TEXT
     by_day = study_of('2020')['by_first_day']
