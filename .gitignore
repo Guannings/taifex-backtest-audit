@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.log
+data_cache/
+.fuse_hidden*
+.pytest_cache/
+.DS_Store

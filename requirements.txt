@@ -1,0 +1,12 @@
+# What the backtest and the study need. The figures in results/ were made with Python 3.13, numpy 2.3,
+# pandas 2.2, scikit-learn 1.8 and xgboost 3.2; pandas 3 has not been tried.
+numpy>=1.26,<3
+pandas>=2.2,<3
+scikit-learn>=1.4,<2
+xgboost>=2.0,<4
+
+# The study's one chart (the study runs without it and draws nothing)
+matplotlib>=3.8,<4
+
+# The tests
+pytest>=7.4

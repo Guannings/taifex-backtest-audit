@@ -1,0 +1,32 @@
+name: Tests
+
+# Every test runs on invented prices written in the exchange's file layout (tests/invented.py).
+# Nothing is fetched: the exchange's data is not in this repository and the tests do not need it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install what the code needs
+        run: pip install -r requirements.txt
+      - name: Run the tests
+        run: python -m pytest
