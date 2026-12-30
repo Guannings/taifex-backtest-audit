@@ -37,6 +37,7 @@ import json
 import logging
 import os
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -105,17 +106,18 @@ def code_digest(root: Optional[Path] = None) -> str:
 
 def measure(records: pd.DataFrame, fills: List[dict], config: StrategyConfig) -> Dict[str, float]:
     """The figures of one backtest run. `trades` are orders filled at an open; `carries` are positions moved from
-    one contract month into the next (two trades each, counted once)."""
+    one contract month into the next (two trades each, counted once). Both Sharpe ratios keep their full
+    precision until the tables are printed. Rounding to four places first can change the second decimal."""
     equity = records['equity']
     index = records['index']
     orders = sum(1 for f in fills if f['kind'] == 'order')
     return {
         'days': int(len(records)),
-        'sharpe': round(compute_sharpe_ratio(equity, config.risk_free_rate), 4),
+        'sharpe': compute_sharpe_ratio(equity, config.risk_free_rate),
         'return': round(float(equity.iloc[-1] / config.initial_capital - 1), 6),
         'max_drawdown': round(compute_max_drawdown(equity), 6),
         'index_future': round(float(index.iloc[-1] / index.iloc[0] - 1), 6),
-        'index_future_sharpe': round(compute_sharpe_ratio(index, config.risk_free_rate), 4),
+        'index_future_sharpe': compute_sharpe_ratio(index, config.risk_free_rate),
         'fees': round(float(records['fees'].iloc[-1]), 2),
         'trades': int(orders),
         'carries': int((len(fills) - orders) // 2),
@@ -148,11 +150,8 @@ def model_skill(prepared: Prepared, first_prediction: pd.Timestamp) -> Dict[str,
 
 
 def spread(values: pd.Series) -> Dict[str, float]:
-    """The lowest, the middle and the highest of `values`, as the rows have them. Nothing is rounded away here (the
-    rows keep six places, and the middle of an even number of them can have a seventh): rounded to four places, as
-    it was, a return then printed to a tenth of a per cent had been rounded twice, and four cells of the tables
-    stood a tenth of a point from their rows."""
-    return {'min': round(float(values.min()), 8), 'median': round(float(values.median()), 8), 'max': round(float(values.max()), 8)}
+    """Keep the precision of the rows and of the midpoint when there are two middle rows."""
+    return {'min': float(values.min()), 'median': float(values.median()), 'max': float(values.max())}
 
 
 # What says which run a row is of; every other column of a row is a figure of that run.
@@ -239,12 +238,18 @@ def _what_the_study_needs(prepared: Prepared, cfg: StrategyConfig, train_start: 
     if opens is None or prepared.features.empty:
         return (f"The study needs data up to the first variant's first prediction, and trained from {train_start} that "
                 f"variant has no day with inputs in data that end on {last_day}.")
+    first = prepared.features.index[0]
+    anniversary = first + pd.DateOffset(years=years)
+    timing = f"{years} years after {first:%Y-%m-%d}, its first day with inputs"
+    if opens < anniversary:
+        timing = (f"the Friday before {anniversary:%Y-%m-%d}, which is {years} years after "
+                  f"its first day with inputs on {first:%Y-%m-%d}")
     return (f"The study needs data up to the first variant's first prediction, which comes no earlier than {opens:%Y-%m-%d} "
-            f"({years} years after {prepared.features.index[0]:%Y-%m-%d}, its first day with inputs); the data given end on {last_day}.")
+            f"({timing}); the data given end on {last_day}.")
 
 
 def one_variant(market: Market, base: StrategyConfig, train_start: str, seeds: Sequence[int], tree_seed: int,
-                periods: Sequence[Tuple[str, Optional[str], str, str]], runs: Sequence[str], last_day: str,
+                periods: Sequence[Tuple[str, str, str, str]], runs: Sequence[str], last_day: str,
                 first_prediction: Optional[pd.Timestamp], how_many: int, longest: str, flats: dict) -> dict:
     """Everything one variant gives: a row for every way, period and first day; the model's skill for every way that
     trains one; and, for the study's way over the longest period, each run's equity and trades.
@@ -277,7 +282,7 @@ def one_variant(market: Market, base: StrategyConfig, train_start: str, seeds: S
         ways = [name] + (['index_multiples'] if name == 'study' and 'index_multiples' in runs else [])
         for way in ways:
             for first, last, label, _ in periods:
-                for number, day in enumerate(first_days(days, first, last or last_day, how_many)):
+                for number, day in enumerate(first_days(days, first, last, how_many)):
                     begins = day.strftime('%Y-%m-%d')
                     if way == name:
                         on = market
@@ -287,7 +292,7 @@ def one_variant(market: Market, base: StrategyConfig, train_start: str, seeds: S
                         on = flats[begins]
                     if on is None:
                         continue
-                    records = engine.run(on, start_date=begins, end_date=last or last_day, train_start=train_start, prepared=prepared)
+                    records = engine.run(on, start_date=begins, end_date=last, train_start=train_start, prepared=prepared)
                     if records is None or len(records) < 2:
                         continue
                     rows.append({'run': way, 'period': label, **variant, 'start': number, 'first_day': records.index[0].strftime('%Y-%m-%d'),
@@ -361,7 +366,10 @@ def run(
             raise DataEndTooEarly(f"The study needs a day to run on, and the data are to end on {pd.Timestamp(until):%Y-%m-%d}, "
                                   f"before the first day in the files ({market.index_prices.index[0]:%Y-%m-%d}).")
     last_day = days[-1].strftime('%Y-%m-%d')
-    longest = max(periods, key=lambda p: (pd.Timestamp(p[1] or last_day) - pd.Timestamp(p[0])).days)[2]
+    # A fixed end can also lie beyond the cutoff. Use the same limit for choosing starts, running the
+    # backtest, picking the longest period and describing each period in the results.
+    periods = [(first, min(last or last_day, last_day), label, what) for first, last, label, what in periods]
+    longest_start, longest_end, longest, _ = max(periods, key=lambda p: (pd.Timestamp(p[1]) - pd.Timestamp(p[0])).days)
     name_of = lambda seeds: ' '.join(str(s) for s in seeds)
     todo = [(train_start, seeds, tree_seed) for train_start in train_starts for seeds, tree_seed in seed_sets]
     arguments = lambda v, first_prediction: (base, v[0], v[1], v[2], tuple(periods), tuple(runs), last_day, first_prediction, how_many_first_days, longest)
@@ -411,8 +419,7 @@ def run(
         'ties': {},
     }
     if traded:
-        first, last = next((f, l or last_day) for f, l, label, _ in periods if label == longest)
-        summary['liquidity'] = {'period': longest, 'contracts': liquidity(market, pd.DataFrame(traded), first, last)}
+        summary['liquidity'] = {'period': longest, 'contracts': liquidity(market, pd.DataFrame(traded), longest_start, longest_end)}
     if 'ties_count_as_up' in runs and len(variants):
         returns = BacktestEngine(base).feature_engineer.compute_returns(market.index_prices[market.index_prices.index <= pd.Timestamp(last_day)])
         as_set_all, turned_all = forward_labels(returns, base.label_margin), forward_labels(returns, RUNS['ties_count_as_up'][1]['label_margin'])
@@ -438,7 +445,7 @@ def run(
     counts = lambda frame: {'runs_with_a_gain': int((frame['return'] > 0).sum()),
                             'runs_ahead_of_the_index_future': int((frame['return'] > frame['index_future']).sum()), 'runs': int(len(frame))}
     for first, last, label, what in periods:
-        entry = {'what': what, 'first_day': first, 'last_day': last or last_day, 'runs': {}}
+        entry = {'what': what, 'first_day': first, 'last_day': last, 'runs': {}}
         for name in runs:
             mine = variants[(variants['period'] == label) & (variants['run'] == name)] if len(variants) else variants
             if len(mine) == 0:
@@ -488,11 +495,21 @@ def run(
     return summary
 
 
+def _until_date(text: str) -> str:
+    """Accept only calendar dates in the advertised format, before loading any files."""
+    try:
+        if date.fromisoformat(text).isoformat() != text:  # exclude compact dates and ISO week dates
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected a valid date in YYYY-MM-DD format') from None
+    return text
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(description='Run the study on the daily files in a folder and write its results.')
     parser.add_argument('--folder', default='data_cache', help='where the daily files are (default: data_cache)')
     parser.add_argument('--out', default='results', help='where the results go (default: results)')
-    parser.add_argument('--until', help="the last day of data to use, YYYY-MM-DD (default: the last day in the files); with it a run can be made again as it was after more has been downloaded. It has to reach the first variant's first prediction")
+    parser.add_argument('--until', type=_until_date, metavar='YYYY-MM-DD', help="the last day of data to use (default: the last day in the files); with it a run can be made again as it was after more has been downloaded. It has to reach the first variant's first prediction")
     parser.add_argument('--workers', type=int, default=max(1, min(8, (os.cpu_count() or 2) - 2)), help='processes to run the variants in (default: up to 8); the figures do not depend on it')
     parser.add_argument('--quick', action='store_true', help="the contest's own variant only, the study's way only; prints its table and writes nothing")
     parser.add_argument('--tables', action='store_true', help='write tables.md and the charts again from the summary.json and curves.csv that are there; runs nothing and reads no prices')
